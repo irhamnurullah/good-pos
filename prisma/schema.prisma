@@ -1,0 +1,76 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+model customer_order {
+  id                Int                 @id @default(autoincrement())
+  customer_name     String              @db.VarChar(255)
+  type_order        String              @db.VarChar(255)
+  status            String?             @db.VarChar(255)
+  notes             String?             @db.VarChar(255)
+  method_payment    String?             @db.VarChar(255)
+  payment_amount    Int
+  invoice           String?             @unique @db.VarChar(255)
+  created_at        DateTime            @default(now()) @db.DateTime(0)
+  updated_at        DateTime            @default(now()) @db.DateTime(0)
+  user_id           Int?
+  master_user       master_user?        @relation(fields: [user_id], references: [id])
+  transaction_order transaction_order[]
+
+  @@index([user_id])
+}
+
+model master_price {
+  id             Int            @id @default(autoincrement())
+  product_id     Int
+  price          Int
+  created_at     DateTime       @default(now()) @db.DateTime(0)
+  updated_at     DateTime       @default(now()) @db.DateTime(0)
+  master_product master_product @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@index([product_id])
+}
+
+model master_product {
+  id                Int                 @id @default(autoincrement())
+  name              String              @db.VarChar(255)
+  description       String?             @db.VarChar(255)
+  category          String              @db.VarChar(255)
+  created_at        DateTime            @default(now()) @db.DateTime(0)
+  image_url         String?             @db.VarChar(500)
+  updated_at        DateTime            @default(now()) @db.DateTime(0)
+  master_price      master_price[]
+  transaction_order transaction_order[]
+}
+
+model master_user {
+  id             Int              @id @default(autoincrement())
+  name           String           @db.VarChar(255)
+  email          String           @unique @db.VarChar(255)
+  phone_number   String           @db.VarChar(50)
+  created_at     DateTime         @default(now()) @db.DateTime(0)
+  password       String           @db.VarChar(255)
+  updated_at     DateTime         @default(now()) @db.DateTime(0)
+  customer_order customer_order[]
+}
+
+model transaction_order {
+  id                Int            @id @default(autoincrement())
+  product_id        Int
+  qty               Int
+  total_price       Int
+  notes             String?        @db.VarChar(255)
+  created_at        DateTime       @default(now()) @db.DateTime(0)
+  updated_at        DateTime       @default(now()) @db.DateTime(0)
+  customer_order_id Int
+  customer_order    customer_order @relation(fields: [customer_order_id], references: [id], onDelete: Cascade)
+  master_product    master_product @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@index([customer_order_id])
+  @@index([product_id])
+}
