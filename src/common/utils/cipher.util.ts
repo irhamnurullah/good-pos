@@ -1,18 +1,31 @@
 // src/common/utils/id-cipher.util.ts
 import * as crypto from 'crypto';
-
-// Gunakan key dari environment variable (.env) di produksi
-const secretKey: string = process.env.SECRET_KEY as string;
+import 'dotenv/config';
 
 const ALGORITHM = 'aes-256-cbc';
-const SECRET_KEY = crypto.scryptSync(secretKey, 'salt', 32);
 const IV_LENGTH = 16;
+
+// Lazy initialization — SECRET_KEY digenerate saat pertama kali dipakai
+let _secretKey: Buffer | null = null;
+
+function getSecretKey(): Buffer {
+  if (!_secretKey) {
+    const secret = process.env.SECRET_KEY;
+    if (!secret) {
+      throw new Error(
+        'SECRET_KEY environment variable is not set. Please add SECRET_KEY to your .env file.',
+      );
+    }
+    _secretKey = crypto.scryptSync(secret, 'salt', 32);
+  }
+  return _secretKey;
+}
 
 export class IdCipher {
   static encrypt(id: number | string): string {
     if (!id) return id as string;
     const iv = crypto.randomBytes(IV_LENGTH);
-    const cipher = crypto.createCipheriv(ALGORITHM, SECRET_KEY, iv);
+    const cipher = crypto.createCipheriv(ALGORITHM, getSecretKey(), iv);
     let encrypted = cipher.update(String(id), 'utf8', 'hex');
     encrypted += cipher.final('hex');
     // Format: iv:encryptedData (hex)
@@ -30,7 +43,7 @@ export class IdCipher {
       }
       const [ivHex, encryptedText] = encryptedId.split(':');
       const iv = Buffer.from(ivHex, 'hex');
-      const decipher = crypto.createDecipheriv(ALGORITHM, SECRET_KEY, iv);
+      const decipher = crypto.createDecipheriv(ALGORITHM, getSecretKey(), iv);
       let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
       decrypted += decipher.final('utf8');
 
@@ -42,3 +55,4 @@ export class IdCipher {
     }
   }
 }
+

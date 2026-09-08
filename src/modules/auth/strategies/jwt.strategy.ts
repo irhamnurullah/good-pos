@@ -5,7 +5,9 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 
 export interface JwtPayload {
   id: number | string;
-  username: string;
+  email?: string;
+  name?: string;
+  username?: string;
 }
 
 @Injectable()
@@ -19,7 +21,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   validate(payload: JwtPayload) {
-    const decryptedId = IdCipher.decrypt(String(payload.id));
-    return { id: decryptedId, username: payload.username };
+    const rawId = payload.id;
+    const decryptedId =
+      typeof rawId === 'string' && rawId.includes(':')
+        ? IdCipher.decrypt(rawId)
+        : typeof rawId === 'string' && !isNaN(Number(rawId))
+          ? Number(rawId)
+          : rawId;
+
+    return {
+      id: Number(decryptedId),
+      email: payload.email,
+      name: payload.name ?? payload.username,
+      username: payload.username ?? payload.name,
+    };
   }
 }
