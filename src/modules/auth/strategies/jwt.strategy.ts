@@ -8,6 +8,9 @@ export interface JwtPayload {
   email?: string;
   name?: string;
   username?: string;
+  tenant_id?: number | string;
+  role?: string;
+  pin_verified?: boolean;
 }
 
 @Injectable()
@@ -29,11 +32,23 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           ? Number(rawId)
           : rawId;
 
+    const rawTenantId = payload.tenant_id;
+    const decryptedTenantId =
+      typeof rawTenantId === 'string' && rawTenantId.includes(':')
+        ? IdCipher.decrypt(rawTenantId)
+        : typeof rawTenantId === 'string' && !isNaN(Number(rawTenantId))
+          ? Number(rawTenantId)
+          : rawTenantId;
+
     return {
       id: Number(decryptedId),
       email: payload.email,
       name: payload.name ?? payload.username,
       username: payload.username ?? payload.name,
+      tenant_id:
+        decryptedTenantId !== undefined ? Number(decryptedTenantId) : undefined,
+      role: payload.role,
+      pin_verified: Boolean(payload.pin_verified),
     };
   }
 }

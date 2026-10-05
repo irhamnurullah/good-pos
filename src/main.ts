@@ -13,8 +13,68 @@ async function bootstrap() {
   // Enable shutdown hooks so Prisma's onModuleDestroy gets triggered when app shuts down
   app.enableShutdownHooks();
 
+  // Enable CORS for Vite frontend, Swagger, and local development
+  app.enableCors({
+    origin: (origin, callback) => {
+      // Izinkan request tanpa origin (seperti Postman desktop, curl, mobile app)
+      if (!origin) {
+        return callback(null, true);
+      }
+
+      // Daftar origin eksplisit
+      const allowedOrigins = [
+        'http://localhost:5173',
+        'http://localhost:5174',
+        'http://localhost:5175',
+        'http://localhost:3000',
+        'http://localhost:3001',
+        'http://127.0.0.1:5173',
+        'http://127.0.0.1:5174',
+        'http://127.0.0.1:5175',
+        'http://127.0.0.1:3000',
+        'http://127.0.0.1:3001',
+        process.env.FRONTEND_URL,
+      ].filter(Boolean);
+
+      // Regex untuk mengizinkan semua port localhost, 127.0.0.1, IPv6 [::1], dan LAN IP privat
+      const isLocalOrPrivate =
+        /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$/.test(
+          origin,
+        );
+
+      if (isLocalOrPrivate || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(null, false);
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Accept',
+      'Origin',
+      'X-Requested-With',
+    ],
+    credentials: true,
+  });
+
+  // Custom ValidationPipe agar parameter URL yang terenkripsi tidak di-convert menjadi NaN oleh Number metatype
+  class AppValidationPipe extends ValidationPipe {
+    protected transformPrimitive(value: any, metadata: any) {
+      if (
+        metadata.type === 'param' &&
+        typeof value === 'string' &&
+        value.includes(':')
+      ) {
+        return value;
+      }
+      return super.transformPrimitive(value, metadata);
+    }
+  }
+
   app.useGlobalPipes(
-    new ValidationPipe({
+    new AppValidationPipe({
       whitelist: true,
       transform: true,
     }),

@@ -11,10 +11,14 @@ model customer_order {
   id                Int                 @id @default(autoincrement())
   customer_name     String              @db.VarChar(255)
   type_order        String              @db.VarChar(255)
+  table_number      String?             @db.VarChar(50)
   status            String?             @db.VarChar(255)
   notes             String?             @db.VarChar(255)
   method_payment    String?             @db.VarChar(255)
   payment_amount    Int
+  amount_paid       Int?
+  change_amount     Int?
+  bank_name         String?             @db.VarChar(255)
   invoice           String?             @unique @db.VarChar(255)
   created_at        DateTime            @default(now()) @db.DateTime(0)
   updated_at        DateTime            @default(now()) @db.DateTime(0)
@@ -39,8 +43,11 @@ model master_price {
 model master_product {
   id                Int                 @id @default(autoincrement())
   name              String              @db.VarChar(255)
+  sku               String?             @db.VarChar(100)
   description       String?             @db.VarChar(255)
   category          String              @db.VarChar(255)
+  stock             Int                 @default(0)
+  is_active         Boolean             @default(true)
   created_at        DateTime            @default(now()) @db.DateTime(0)
   image_url         String?             @db.VarChar(500)
   updated_at        DateTime            @default(now()) @db.DateTime(0)
@@ -48,15 +55,30 @@ model master_product {
   transaction_order transaction_order[]
 }
 
+model master_tenant {
+  id          Int           @id @default(autoincrement())
+  name        String        @db.VarChar(255)
+  initials    String        @db.VarChar(50)
+  created_at  DateTime      @default(now()) @db.DateTime(0)
+  updated_at  DateTime      @default(now()) @db.DateTime(0)
+  master_user master_user[]
+}
+
 model master_user {
   id             Int              @id @default(autoincrement())
+  tenant_id      Int
   name           String           @db.VarChar(255)
   email          String           @unique @db.VarChar(255)
   phone_number   String           @db.VarChar(50)
+  role           String           @db.VarChar(50)
+  pin_hash       String?          @db.VarChar(255)
   created_at     DateTime         @default(now()) @db.DateTime(0)
   password       String           @db.VarChar(255)
   updated_at     DateTime         @default(now()) @db.DateTime(0)
+  master_tenant  master_tenant    @relation(fields: [tenant_id], references: [id])
   customer_order customer_order[]
+
+  @@index([tenant_id])
 }
 
 model transaction_order {
@@ -64,6 +86,7 @@ model transaction_order {
   product_id        Int
   qty               Int
   total_price       Int
+  discount_percent  Int?           @default(0)
   notes             String?        @db.VarChar(255)
   created_at        DateTime       @default(now()) @db.DateTime(0)
   updated_at        DateTime       @default(now()) @db.DateTime(0)

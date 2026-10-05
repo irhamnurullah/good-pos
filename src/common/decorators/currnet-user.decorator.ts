@@ -4,7 +4,12 @@ import { Request } from 'express';
 // 1. Definisikan bentuk data user yang dihasilkan dari JwtStrategy validate()
 export interface UserPayload {
   id: number;
-  username: string;
+  email?: string;
+  name?: string;
+  username?: string;
+  tenant_id?: number;
+  role?: string;
+  pin_verified?: boolean;
   [key: string]: unknown; // opsional: jika ada field dinamis lain
 }
 

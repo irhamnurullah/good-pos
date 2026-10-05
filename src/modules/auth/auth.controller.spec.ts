@@ -10,6 +10,7 @@ describe('AuthController', () => {
     register: jest.fn(),
     login: jest.fn(),
     getProfile: jest.fn(),
+    verifyPin: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -92,6 +93,12 @@ describe('AuthController', () => {
         name: 'Jane Doe',
         email: 'jane@example.com',
         phone_number: '08129876543',
+        role: 'Kasir',
+        tenant: {
+          id: 1,
+          name: 'Kopi Rembulan',
+          initials: 'KO',
+        },
         created_at: new Date(),
         updated_at: new Date(),
       };
@@ -102,6 +109,34 @@ describe('AuthController', () => {
 
       expect(mockAuthService.getProfile).toHaveBeenCalledWith(1);
       expect(result).toEqual(expectedProfile);
+    });
+  });
+
+  describe('verifyPin', () => {
+    it('should call authService.verifyPin with user id, tenant id, and dto', async () => {
+      const userPayload = {
+        id: 1,
+        tenant_id: 1,
+        email: 'kasir@pos.com',
+        username: 'Ayu Lestari',
+      };
+      const dto = { pin: '3456' };
+      const expectedResult = {
+        access_token: 'new_token_pin_verified_true',
+        user: {
+          id: 1,
+          name: 'Ayu Lestari',
+          email: 'kasir@pos.com',
+          role: 'Kasir',
+        },
+      };
+
+      mockAuthService.verifyPin.mockResolvedValue(expectedResult);
+
+      const result = await controller.verifyPin(userPayload, dto);
+
+      expect(mockAuthService.verifyPin).toHaveBeenCalledWith(1, 1, dto);
+      expect(result).toEqual(expectedResult);
     });
   });
 });
