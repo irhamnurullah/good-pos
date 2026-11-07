@@ -4,105 +4,55 @@ import { OrderService } from './order.service';
 
 describe('OrderController', () => {
   let controller: OrderController;
-  let service: OrderService;
-
-  const mockOrderService = {
+  const mockService = {
     create: jest.fn(),
     findAll: jest.fn(),
     findOne: jest.fn(),
     updateStatus: jest.fn(),
     updatePayment: jest.fn(),
+    updateDetails: jest.fn(),
+    replaceItems: jest.fn(),
   };
+  const user = { id: 1, tenant_id: 2, role: 'Kasir' };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrderController],
-      providers: [
-        {
-          provide: OrderService,
-          useValue: mockOrderService,
-        },
-      ],
+      providers: [{ provide: OrderService, useValue: mockService }],
     }).compile();
-
-    controller = module.get<OrderController>(OrderController);
-    service = module.get<OrderService>(OrderService);
+    controller = module.get(OrderController);
   });
 
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
+  afterEach(() => jest.clearAllMocks());
 
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
-  });
-
-  describe('create', () => {
-    it('should call orderService.create with userId and dto', async () => {
-      const user = { id: 1, username: 'kasir' };
-      const dto = {
-        customer_name: 'Budi',
-        type_order: 'dine-in',
-        items: [{ product_id: 1, qty: 2 }],
-      };
-      const expected = { id: 1, customer_name: 'Budi' };
-      mockOrderService.create.mockResolvedValue(expected);
-
-      const result = await controller.create(user, dto);
-
-      expect(mockOrderService.create).toHaveBeenCalledWith(1, dto);
-      expect(result).toEqual(expected);
+  it('meneruskan user & tenant ke service', async () => {
+    const dto = {
+      customer_name: 'A',
+      type_order: 'takeaway',
+      items: [{ product_id: 1, qty: 1 }],
+    };
+    await controller.create(user, dto);
+    await controller.findAll(user, { status: 'paid' });
+    await controller.findOne(user, 5);
+    await controller.updateStatus(user, 5, { status: 'cancelled' });
+    await controller.updatePayment(user, 5, { method_payment: 'cash' });
+    await controller.updateDetails(user, 5, { pax: 2 });
+    await controller.replaceItems(user, 5, {
+      items: [{ product_id: 1, qty: 2 }],
     });
-  });
 
-  describe('findAll', () => {
-    it('should call orderService.findAll with query', async () => {
-      const query = { status: 'pending' };
-      const orders = [{ id: 1, customer_name: 'Budi' }];
-      mockOrderService.findAll.mockResolvedValue(orders);
-
-      const result = await controller.findAll(query);
-
-      expect(mockOrderService.findAll).toHaveBeenCalledWith(query);
-      expect(result).toEqual(orders);
+    expect(mockService.create).toHaveBeenCalledWith(user, dto);
+    expect(mockService.findAll).toHaveBeenCalledWith(2, { status: 'paid' });
+    expect(mockService.findOne).toHaveBeenCalledWith(2, 5);
+    expect(mockService.updateStatus).toHaveBeenCalledWith(user, 5, {
+      status: 'cancelled',
     });
-  });
-
-  describe('findOne', () => {
-    it('should call orderService.findOne with decrypted id', async () => {
-      const order = { id: 1, customer_name: 'Budi' };
-      mockOrderService.findOne.mockResolvedValue(order);
-
-      const result = await controller.findOne(1);
-
-      expect(mockOrderService.findOne).toHaveBeenCalledWith(1);
-      expect(result).toEqual(order);
+    expect(mockService.updatePayment).toHaveBeenCalledWith(user, 5, {
+      method_payment: 'cash',
     });
-  });
-
-  describe('updateStatus', () => {
-    it('should call orderService.updateStatus with id and dto', async () => {
-      const dto = { status: 'paid' };
-      const updated = { id: 1, status: 'paid' };
-      mockOrderService.updateStatus.mockResolvedValue(updated);
-
-      const result = await controller.updateStatus(1, dto);
-
-      expect(mockOrderService.updateStatus).toHaveBeenCalledWith(1, dto);
-      expect(result).toEqual(updated);
-    });
-  });
-
-  describe('updatePayment', () => {
-    it('should call orderService.updatePayment with id and dto', async () => {
-      const dto = { method_payment: 'cash' };
-      const updated = { id: 1, method_payment: 'cash' };
-      mockOrderService.updatePayment.mockResolvedValue(updated);
-
-      const result = await controller.updatePayment(1, dto);
-
-      expect(mockOrderService.updatePayment).toHaveBeenCalledWith(1, dto);
-      expect(result).toEqual(updated);
+    expect(mockService.updateDetails).toHaveBeenCalledWith(user, 5, { pax: 2 });
+    expect(mockService.replaceItems).toHaveBeenCalledWith(user, 5, {
+      items: [{ product_id: 1, qty: 2 }],
     });
   });
 });

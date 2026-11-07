@@ -20,13 +20,30 @@ model customer_order {
   change_amount     Int?
   bank_name         String?             @db.VarChar(255)
   invoice           String?             @unique @db.VarChar(255)
+  /// unpaid | paid — terpisah dari status pesanan (pending/processing/completed/cancelled)
+  payment_status    String              @default("unpaid") @db.VarChar(20)
+  paid_at           DateTime?           @db.DateTime(0)
+  tenant_id         Int?
+  customer_phone    String?             @db.VarChar(50)
+  pax               Int?
+  delivery_platform String?             @db.VarChar(100)
+  subtotal          Int                 @default(0)
+  discount_total    Int                 @default(0)
+  service_charge    Int                 @default(0)
+  tax_amount        Int                 @default(0)
+  rounding          Int                 @default(0)
   created_at        DateTime            @default(now()) @db.DateTime(0)
   updated_at        DateTime            @default(now()) @db.DateTime(0)
   user_id           Int?
   master_user       master_user?        @relation(fields: [user_id], references: [id])
+  master_tenant     master_tenant?      @relation(fields: [tenant_id], references: [id])
   transaction_order transaction_order[]
+  stock_movement    stock_movement[]
 
   @@index([user_id])
+  @@index([tenant_id])
+  @@index([created_at])
+  @@index([paid_at])
 }
 
 model master_price {
@@ -41,27 +58,75 @@ model master_price {
 }
 
 model master_product {
+  id                  Int                      @id @default(autoincrement())
+  name                String                   @db.VarChar(255)
+  sku                 String?                  @db.VarChar(100)
+  description         String?                  @db.VarChar(255)
+  category_id         Int?
+  tenant_id           Int?
+  stock               Int                      @default(0)
+  low_stock_threshold Int                      @default(5)
+  is_active           Boolean                  @default(true)
+  created_at          DateTime                 @default(now()) @db.DateTime(0)
+  image_url           String?                  @db.VarChar(500)
+  updated_at          DateTime                 @default(now()) @db.DateTime(0)
+  master_price        master_price[]
+  transaction_order   transaction_order[]
+  master_category     master_category?         @relation(fields: [category_id], references: [id], onDelete: SetNull)
+  master_tenant       master_tenant?           @relation(fields: [tenant_id], references: [id])
+  variants            master_product_variant[]
+  stockMovements      stock_movement[]
+
+  @@index([category_id])
+  @@index([tenant_id])
+}
+
+model master_category {
+  id             Int              @id @default(autoincrement())
+  tenant_id      Int
+  name           String           @db.VarChar(100)
+  sort_order     Int              @default(0)
+  created_at     DateTime         @default(now()) @db.DateTime(0)
+  updated_at     DateTime         @default(now()) @db.DateTime(0)
+  master_tenant  master_tenant    @relation(fields: [tenant_id], references: [id])
+  master_product master_product[]
+
+  @@unique([tenant_id, name])
+}
+
+model master_product_variant {
   id                Int                 @id @default(autoincrement())
-  name              String              @db.VarChar(255)
-  sku               String?             @db.VarChar(100)
-  description       String?             @db.VarChar(255)
-  category          String              @db.VarChar(255)
-  stock             Int                 @default(0)
+  product_id        Int
+  name              String              @db.VarChar(100)
+  price_delta       Int                 @default(0)
   is_active         Boolean             @default(true)
+  sort_order        Int                 @default(0)
   created_at        DateTime            @default(now()) @db.DateTime(0)
-  image_url         String?             @db.VarChar(500)
   updated_at        DateTime            @default(now()) @db.DateTime(0)
-  master_price      master_price[]
+  master_product    master_product      @relation(fields: [product_id], references: [id], onDelete: Cascade)
   transaction_order transaction_order[]
+
+  @@index([product_id])
 }
 
 model master_tenant {
-  id          Int           @id @default(autoincrement())
-  name        String        @db.VarChar(255)
-  initials    String        @db.VarChar(50)
-  created_at  DateTime      @default(now()) @db.DateTime(0)
-  updated_at  DateTime      @default(now()) @db.DateTime(0)
-  master_user master_user[]
+  id                     Int               @id @default(autoincrement())
+  name                   String            @db.VarChar(255)
+  initials               String            @db.VarChar(50)
+  address                String?           @db.VarChar(500)
+  phone_number           String?           @db.VarChar(50)
+  logo_url               String?           @db.VarChar(500)
+  receipt_footer         String?           @db.VarChar(255)
+  tax_percent            Int               @default(11)
+  service_charge_percent Int               @default(5)
+  service_dine_in_only   Boolean           @default(true)
+  rounding_unit          Int               @default(100)
+  created_at             DateTime          @default(now()) @db.DateTime(0)
+  updated_at             DateTime          @default(now()) @db.DateTime(0)
+  master_user            master_user[]
+  master_category        master_category[]
+  master_product         master_product[]
+  customer_order         customer_order[]
 }
 
 model master_user {
@@ -72,28 +137,55 @@ model master_user {
   phone_number   String           @db.VarChar(50)
   role           String           @db.VarChar(50)
   pin_hash       String?          @db.VarChar(255)
+  is_active      Boolean          @default(true)
+  last_active_at DateTime?        @db.DateTime(0)
   created_at     DateTime         @default(now()) @db.DateTime(0)
   password       String           @db.VarChar(255)
   updated_at     DateTime         @default(now()) @db.DateTime(0)
   master_tenant  master_tenant    @relation(fields: [tenant_id], references: [id])
   customer_order customer_order[]
+  stock_movement stock_movement[]
 
   @@index([tenant_id])
 }
 
+model stock_movement {
+  id                Int             @id @default(autoincrement())
+  product_id        Int
+  type              String          @db.VarChar(20)
+  qty_change        Int
+  stock_after       Int
+  note              String?         @db.VarChar(255)
+  user_id           Int?
+  customer_order_id Int?
+  created_at        DateTime        @default(now()) @db.DateTime(0)
+  master_product    master_product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  master_user       master_user?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  customer_order    customer_order? @relation(fields: [customer_order_id], references: [id], onDelete: SetNull)
+
+  @@index([product_id, created_at])
+  @@index([customer_order_id])
+}
+
 model transaction_order {
-  id                Int            @id @default(autoincrement())
+  id                Int                     @id @default(autoincrement())
   product_id        Int
   qty               Int
   total_price       Int
-  discount_percent  Int?           @default(0)
-  notes             String?        @db.VarChar(255)
-  created_at        DateTime       @default(now()) @db.DateTime(0)
-  updated_at        DateTime       @default(now()) @db.DateTime(0)
+  discount_percent  Int?                    @default(0)
+  notes             String?                 @db.VarChar(255)
+  variant_id        Int?
+  product_name      String?                 @db.VarChar(255)
+  variant_name      String?                 @db.VarChar(100)
+  unit_price        Int                     @default(0)
+  created_at        DateTime                @default(now()) @db.DateTime(0)
+  updated_at        DateTime                @default(now()) @db.DateTime(0)
   customer_order_id Int
-  customer_order    customer_order @relation(fields: [customer_order_id], references: [id], onDelete: Cascade)
-  master_product    master_product @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  customer_order    customer_order          @relation(fields: [customer_order_id], references: [id], onDelete: Cascade)
+  master_product    master_product          @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  variant           master_product_variant? @relation(fields: [variant_id], references: [id], onDelete: SetNull)
 
   @@index([customer_order_id])
   @@index([product_id])
+  @@index([variant_id])
 }

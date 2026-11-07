@@ -13,12 +13,23 @@ import {
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { DecryptId } from '@common/decorators/transform-decrypt-id.decorator';
+import {
+  CREATE_ORDER_STATUSES,
+  ORDER_TYPES,
+  PAYMENT_METHODS,
+} from '../order.constants';
+import { trimString } from '@common/utils/transform.util';
 
 export class OrderItemDto {
   @DecryptId()
   @IsNotEmpty({ message: 'product_id tidak boleh kosong' })
   @IsInt({ message: 'product_id harus berupa number' })
   product_id: number;
+
+  @IsOptional()
+  @DecryptId()
+  @IsInt({ message: 'variant_id tidak valid' })
+  variant_id?: number;
 
   @IsNotEmpty()
   @IsInt()
@@ -35,8 +46,8 @@ export class OrderItemDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(200)
+  @Transform(trimString)
   notes?: string;
 }
 
@@ -44,30 +55,52 @@ export class CreateOrderDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   customer_name: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  @Transform(trimString)
+  customer_phone?: string;
+
   @IsNotEmpty()
-  @IsIn(['dine-in', 'takeaway'], {
-    message: 'type_order harus berupa dine-in atau takeaway',
+  @IsIn(ORDER_TYPES, {
+    message: 'type_order harus berupa dine-in, takeaway, atau delivery',
   })
   type_order: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   table_number?: string;
 
   @IsOptional()
-  @IsIn(['pending', 'paid', 'completed', 'cancelled'], {
-    message: 'status harus berupa pending, paid, completed, atau cancelled',
+  @IsInt()
+  @Min(1, { message: 'Jumlah pax minimal 1' })
+  @Max(100)
+  @Type(() => Number)
+  pax?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(trimString)
+  delivery_platform?: string;
+
+  @IsOptional()
+  @IsIn(CREATE_ORDER_STATUSES, {
+    message:
+      'status harus pending (ditahan) atau processing (diproses, bayar nanti)',
   })
+  /** Tanpa pembayaran: pending (default) atau processing. Dengan pembayaran selalu processing. */
   status?: string;
 
   @IsOptional()
-  @IsIn(['cash', 'qris', 'transfer'], {
-    message: 'method_payment harus berupa cash, qris, atau transfer',
+  @IsIn(PAYMENT_METHODS, {
+    message:
+      'method_payment harus berupa cash, qris, transfer, debit, atau credit',
   })
   method_payment?: string;
 
@@ -77,6 +110,7 @@ export class CreateOrderDto {
   @Type(() => Number)
   amount_paid?: number;
 
+  /** Diabaikan: kembalian dihitung server dari amount_paid - total. */
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -86,13 +120,13 @@ export class CreateOrderDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   bank_name?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   notes?: string;
 
   @IsArray()

@@ -70,6 +70,12 @@ export class AuthService {
       throw new UnauthorizedException('Email atau password salah');
     }
 
+    if (user.is_active === false) {
+      throw new UnauthorizedException(
+        'Akun Anda dinonaktifkan. Hubungi pemilik usaha.',
+      );
+    }
+
     const payload = {
       id: user.id,
       email: user.email,
@@ -154,6 +160,17 @@ export class AuthService {
     if (!isPinValid) {
       throw new UnauthorizedException('PIN tidak sesuai');
     }
+
+    if (user.is_active === false) {
+      throw new UnauthorizedException(
+        'Akun Anda dinonaktifkan. Hubungi pemilik usaha.',
+      );
+    }
+
+    await this.prisma.master_user.update({
+      where: { id: user.id },
+      data: { last_active_at: new Date() },
+    });
 
     const payload = {
       id: user.id,

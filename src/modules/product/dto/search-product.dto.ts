@@ -1,16 +1,29 @@
-import { IsOptional, IsString, MaxLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { Transform } from 'class-transformer';
+import { DecryptId } from '@common/decorators/transform-decrypt-id.decorator';
+import { trimString, toBoolean } from '@common/utils/transform.util';
 
 export class SearchProductDto {
+  /** Cari berdasarkan nama atau SKU. */
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   search?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
-  category?: string;
+  @DecryptId()
+  @IsInt({ message: 'category_id tidak valid' })
+  category_id?: number;
+
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean()
+  active_only?: boolean;
 }
