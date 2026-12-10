@@ -1,4 +1,5 @@
 import {
+  IsArray,
   IsBoolean,
   IsInt,
   IsNotEmpty,
@@ -6,33 +7,48 @@ import {
   IsString,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { DecryptId } from '@common/decorators/transform-decrypt-id.decorator';
+import { ProductVariantDto } from './product-variant.dto';
+import { trimString } from '@common/utils/transform.util';
 
 export class CreateProductDto {
   @IsNotEmpty()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   name: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   sku?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   description?: string;
 
-  @IsNotEmpty()
-  @IsString()
-  @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
-  category: string;
+  @IsNotEmpty({ message: 'Kategori wajib dipilih' })
+  @DecryptId()
+  @IsInt({ message: 'category_id tidak valid' })
+  category_id: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Type(() => Number)
+  low_stock_threshold?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ProductVariantDto)
+  variants?: ProductVariantDto[];
 
   @IsOptional()
   @IsInt()
@@ -48,7 +64,7 @@ export class CreateProductDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   image_url?: string;
 
   @IsNotEmpty()

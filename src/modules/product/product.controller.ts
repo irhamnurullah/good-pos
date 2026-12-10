@@ -14,59 +14,71 @@ import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { CreatePriceDto } from './dto/create-price.dto';
 import { SearchProductDto } from './dto/search-product.dto';
-import { Public } from '@common/decorators/public.decorator';
 import { DecryptIdPipe } from '@common/pipes/decrypt-id.pipe';
+import { CurrentUser } from '@common/decorators/currnet-user.decorator';
+import type { UserPayload } from '@common/decorators/currnet-user.decorator';
+import { Roles } from '@common/decorators/roles.decorator';
+import { MANAGER_ROLES } from '@common/constants/roles';
 
 @ApiTags('product')
+@ApiBearerAuth('access-token')
 @Controller('product')
 export class ProductController {
   constructor(private readonly productService: ProductService) {}
 
-  @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Tambah produk baru' })
+  @ApiOperation({ summary: 'Tambah produk baru (dengan varian opsional)' })
+  @Roles(...MANAGER_ROLES)
   @Post()
-  create(@Body() dto: CreateProductDto) {
-    return this.productService.create(dto);
+  create(@CurrentUser() user: UserPayload, @Body() dto: CreateProductDto) {
+    return this.productService.create(Number(user.tenant_id), dto);
   }
 
-  @Public()
-  @ApiOperation({ summary: 'List semua produk dengan harga terbaru' })
+  @ApiOperation({
+    summary: 'List produk tenant dengan harga terbaru, kategori & varian',
+  })
   @Get()
-  findAll(@Query() query: SearchProductDto) {
-    return this.productService.findAll(query);
+  findAll(@CurrentUser() user: UserPayload, @Query() query: SearchProductDto) {
+    return this.productService.findAll(Number(user.tenant_id), query);
   }
 
-  @Public()
   @ApiOperation({ summary: 'Detail produk beserta histori harga' })
   @Get(':id')
-  findOne(@Param('id', DecryptIdPipe) id: number) {
-    return this.productService.findOne(id);
+  findOne(
+    @CurrentUser() user: UserPayload,
+    @Param('id', DecryptIdPipe) id: number,
+  ) {
+    return this.productService.findOne(Number(user.tenant_id), id);
   }
 
-  @ApiBearerAuth('access-token')
-  @ApiOperation({ summary: 'Update produk' })
+  @ApiOperation({ summary: 'Update produk (varian dikirim = daftar lengkap)' })
+  @Roles(...MANAGER_ROLES)
   @Patch(':id')
   update(
+    @CurrentUser() user: UserPayload,
     @Param('id', DecryptIdPipe) id: number,
     @Body() dto: UpdateProductDto,
   ) {
-    return this.productService.update(id, dto);
+    return this.productService.update(Number(user.tenant_id), id, dto);
   }
 
-  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Hapus produk' })
+  @Roles(...MANAGER_ROLES)
   @Delete(':id')
-  remove(@Param('id', DecryptIdPipe) id: number) {
-    return this.productService.remove(id);
+  remove(
+    @CurrentUser() user: UserPayload,
+    @Param('id', DecryptIdPipe) id: number,
+  ) {
+    return this.productService.remove(Number(user.tenant_id), id);
   }
 
-  @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Set harga baru produk' })
+  @Roles(...MANAGER_ROLES)
   @Post(':id/price')
   setPrice(
+    @CurrentUser() user: UserPayload,
     @Param('id', DecryptIdPipe) id: number,
     @Body() dto: CreatePriceDto,
   ) {
-    return this.productService.setPrice(id, dto);
+    return this.productService.setPrice(Number(user.tenant_id), id, dto);
   }
 }

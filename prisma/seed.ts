@@ -22,6 +22,15 @@ async function main() {
   const saltRounds = Number(process.env.BCRYPT_SALT_ROUND) || 10;
 
   // 1. Seed tenant "Kopi Rembulan", initials "KO"
+  const tenantSettings = {
+    address: 'Jl. Melati Raya No. 12, Bandung, Jawa Barat 40132',
+    phone_number: '022-1234567',
+    receipt_footer: 'Terima kasih sudah berkunjung!',
+    tax_percent: 11,
+    service_charge_percent: 5,
+    service_dine_in_only: true,
+    rounding_unit: 100,
+  };
   let tenant = await prisma.master_tenant.findFirst({
     where: { name: 'Kopi Rembulan' },
   });
@@ -31,6 +40,7 @@ async function main() {
       data: {
         name: 'Kopi Rembulan',
         initials: 'KO',
+        ...tenantSettings,
       },
     });
     console.log(`Tenant created: ${tenant.name} (${tenant.initials})`);
@@ -40,6 +50,10 @@ async function main() {
       data: {
         name: 'Kopi Rembulan',
         initials: 'KO',
+        // Jangan timpa setting yang sudah diubah pemilik; isi bila masih kosong
+        address: tenant.address ?? tenantSettings.address,
+        phone_number: tenant.phone_number ?? tenantSettings.phone_number,
+        receipt_footer: tenant.receipt_footer ?? tenantSettings.receipt_footer,
       },
     });
     console.log(`Tenant updated: ${tenant.name} (${tenant.initials})`);
@@ -96,7 +110,9 @@ async function main() {
           pin_hash: pinHash,
         },
       });
-      console.log(`User created: ${user.name} (${user.email}) - Role: ${user.role}`);
+      console.log(
+        `User created: ${user.name} (${user.email}) - Role: ${user.role}`,
+      );
     } else {
       user = await prisma.master_user.update({
         where: { email: userItem.email },
@@ -109,11 +125,32 @@ async function main() {
           pin_hash: pinHash,
         },
       });
-      console.log(`User updated: ${user.name} (${user.email}) - Role: ${user.role}`);
+      console.log(
+        `User updated: ${user.name} (${user.email}) - Role: ${user.role}`,
+      );
     }
   }
 
-  // 3. Mock UI Products
+  // 3. Kategori
+  const categoryNames = ['Minuman', 'Makanan', 'Dessert'];
+  const categoryIds = new Map<string, number>();
+  for (const [index, name] of categoryNames.entries()) {
+    const category = await prisma.master_category.upsert({
+      where: { tenant_id_name: { tenant_id: tenant.id, name } },
+      update: {},
+      create: { tenant_id: tenant.id, name, sort_order: index },
+    });
+    categoryIds.set(name, category.id);
+  }
+  console.log(`Categories ready: ${categoryNames.join(', ')}`);
+
+  // Varian contoh untuk minuman
+  const drinkVariants = [
+    { name: 'Regular', price_delta: 0 },
+    { name: 'Large', price_delta: 5000 },
+  ];
+
+  // 4. Mock UI Products
   const mockProducts = [
     {
       name: 'Iced Matcha Latte',
@@ -216,7 +253,8 @@ async function main() {
           name: item.name,
           sku: item.sku,
           description: item.description,
-          category: item.category,
+          tenant_id: tenant.id,
+          category_id: categoryIds.get(item.category),
           stock: item.stock,
           is_active: item.is_active,
           image_url: item.image_url,
@@ -225,6 +263,15 @@ async function main() {
               price: item.price,
             },
           },
+          variants:
+            item.category === 'Minuman'
+              ? {
+                  create: drinkVariants.map((v, i) => ({
+                    ...v,
+                    sort_order: i,
+                  })),
+                }
+              : undefined,
         },
       });
       console.log(`Created product: ${item.name} (${item.sku})`);
@@ -234,12 +281,28 @@ async function main() {
         data: {
           sku: item.sku,
           description: item.description,
-          category: item.category,
+          tenant_id: tenant.id,
+          category_id: categoryIds.get(item.category),
           stock: item.stock,
           is_active: item.is_active,
           image_url: item.image_url,
         },
       });
+
+      if (item.category === 'Minuman') {
+        const variantCount = await prisma.master_product_variant.count({
+          where: { product_id: existing.id },
+        });
+        if (variantCount === 0) {
+          await prisma.master_product_variant.createMany({
+            data: drinkVariants.map((v, i) => ({
+              ...v,
+              product_id: existing.id,
+              sort_order: i,
+            })),
+          });
+        }
+      }
 
       const currentPrice = existing.master_price[0]?.price;
       if (currentPrice !== item.price) {

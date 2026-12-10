@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any */
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
 import { PrismaService } from '@database/prisma/prisma.service';
@@ -19,6 +20,7 @@ describe('AuthService', () => {
     master_user: {
       findUnique: jest.fn(),
       create: jest.fn(),
+      update: jest.fn(),
     },
     master_tenant: {
       findFirst: jest.fn(),
@@ -341,6 +343,36 @@ describe('AuthService', () => {
       await expect(service.verifyPin(1, 1, { pin: 'abcd' })).rejects.toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('akun nonaktif', () => {
+    it('login ditolak bila is_active false', async () => {
+      mockPrisma.master_user.findUnique.mockResolvedValue({
+        id: 1,
+        email: 'x@pos.com',
+        password: await bcrypt.hash('secret', 4),
+        is_active: false,
+      });
+      await expect(
+        service.login({ email: 'x@pos.com', password: 'secret' }),
+      ).rejects.toThrow('Akun Anda dinonaktifkan');
+    });
+
+    it('verifyPin mencatat last_active_at', async () => {
+      mockPrisma.master_user.findUnique.mockResolvedValue({
+        id: 1,
+        tenant_id: 1,
+        email: 'x@pos.com',
+        pin_hash: await bcrypt.hash('1234', 4),
+        is_active: true,
+      });
+      mockJwtService.signAsync.mockResolvedValue('token');
+      await service.verifyPin(1, 1, { pin: '1234' });
+      expect(mockPrisma.master_user.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { last_active_at: expect.any(Date) },
+      });
     });
   });
 });

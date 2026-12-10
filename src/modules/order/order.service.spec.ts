@@ -1,303 +1,416 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any */
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { OrderService } from './order.service';
 import { PrismaService } from '@database/prisma/prisma.service';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { TenantService } from '@modules/tenant/tenant.service';
+import { DEFAULT_PRICING } from '@common/utils/order-calc.util';
 
 describe('OrderService', () => {
   let service: OrderService;
-  let prisma: PrismaService;
+
+  const tx = {
+    customer_order: { create: jest.fn(), update: jest.fn() },
+    transaction_order: { deleteMany: jest.fn() },
+    master_product: { update: jest.fn() },
+    stock_movement: { create: jest.fn() },
+  };
 
   const mockPrisma = {
-    master_product: {
-      findMany: jest.fn(),
-    },
+    master_product: { findMany: jest.fn() },
     customer_order: {
       findMany: jest.fn(),
-      findUnique: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
       count: jest.fn(),
     },
-    $transaction: jest.fn(),
+    $transaction: jest.fn((cb: (t: typeof tx) => unknown) => cb(tx)),
   };
+
+  const mockTenant = {
+    getPricing: jest.fn().mockResolvedValue(DEFAULT_PRICING),
+  };
+  const user = { id: 10, tenant_id: 1 };
+
+  const products = [
+    {
+      id: 1,
+      name: 'Kopi Susu',
+      master_price: [{ price: 20000 }],
+      variants: [
+        { id: 5, name: 'Large', price_delta: 5000, is_active: true },
+        { id: 6, name: 'Jumbo', price_delta: 8000, is_active: false },
+      ],
+    },
+    {
+      id: 2,
+      name: 'Roti Bakar',
+      master_price: [{ price: 10000 }],
+      variants: [],
+    },
+  ];
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         OrderService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: TenantService, useValue: mockTenant },
       ],
     }).compile();
 
-    service = module.get<OrderService>(OrderService);
-    prisma = module.get<PrismaService>(PrismaService);
+    service = module.get(OrderService);
+    mockPrisma.master_product.findMany.mockResolvedValue(products);
+    mockPrisma.customer_order.count.mockResolvedValue(0);
+    tx.master_product.update.mockResolvedValue({ id: 1, stock: 9 });
+    tx.customer_order.create.mockImplementation(({ data }) =>
+      Promise.resolve({ id: 99, ...data }),
+    );
+    tx.customer_order.update.mockImplementation(({ data }) =>
+      Promise.resolve({ id: 99, ...data }),
+    );
   });
 
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
+  afterEach(() => jest.clearAllMocks());
 
   describe('create', () => {
-    const createDto = {
-      customer_name: 'Budi Santoso',
-      type_order: 'dine-in',
-      notes: 'Dekat jendela',
-      items: [
-        { product_id: 1, qty: 2, notes: 'Less sugar' },
-        { product_id: 2, qty: 1 },
-      ],
-    };
-
-    it('should create order and items inside a transaction successfully', async () => {
-      mockPrisma.master_product.findMany.mockResolvedValue([
-        { id: 1, name: 'Kopi Susu', master_price: [{ price: 15000 }] },
-        { id: 2, name: 'Roti Bakar', master_price: [{ price: 10000 }] },
-      ]);
-      mockPrisma.customer_order.count.mockResolvedValue(0);
-
-      const expectedResult = {
-        id: 1,
-        customer_name: 'Budi Santoso',
-        invoice: 'INV-20260909-0001',
-        payment_amount: 40000,
-      };
-
-      mockPrisma.$transaction.mockImplementation(async (callback) => {
-        const mockTx = {
-          customer_order: {
-            create: jest.fn().mockImplementation((args) => {
-              expect(args.data.status).toBe('pending');
-              expect(
-                args.data.transaction_order.create[0].discount_percent,
-              ).toBe(0);
-              return Promise.resolve(expectedResult);
-            }),
-          },
-        };
-        return callback(mockTx);
+    it('membuat draft pending: hitung varian, service, PPN, pembulatan; stok tidak dipotong', async () => {
+      const result: any = await service.create(user, {
+        customer_name: 'Budi',
+        type_order: 'dine-in',
+        items: [
+          { product_id: 1, variant_id: 5, qty: 2 }, // 2 × 25.000
+          { product_id: 2, qty: 1, discount_percent: 10 }, // 10.000 - 1.000
+        ],
       });
 
-      const result = await service.create(1, createDto);
+      // subtotal 59.000, service 5% 2.950, PPN 11% dari 61.950 = 6.815 → 68.765 → 68.800
+      expect(result.status).toBe('pending');
+      expect(result.payment_status).toBe('unpaid');
+      expect(result.subtotal).toBe(59000);
+      expect(result.discount_total).toBe(1000);
+      expect(result.service_charge).toBe(2950);
+      expect(result.tax_amount).toBe(6815);
+      expect(result.payment_amount).toBe(68800);
+      expect(result.rounding).toBe(35);
+      expect(result.invoice).toMatch(/^INV-\d{8}-0001$/);
+      expect(result.tenant_id).toBe(1);
 
-      expect(mockPrisma.master_product.findMany).toHaveBeenCalled();
-      expect(mockPrisma.$transaction).toHaveBeenCalled();
-      expect(result).toEqual(expectedResult);
+      const lines = result.transaction_order.create;
+      expect(lines[0]).toMatchObject({
+        product_name: 'Kopi Susu',
+        variant_name: 'Large',
+        unit_price: 25000,
+        total_price: 50000,
+      });
+      expect(tx.stock_movement.create).not.toHaveBeenCalled();
     });
 
-    it('should calculate discount and set status to paid when payment details provided', async () => {
-      mockPrisma.master_product.findMany.mockResolvedValue([
-        { id: 1, name: 'Kopi Susu', master_price: [{ price: 20000 }] },
-      ]);
-      mockPrisma.customer_order.count.mockResolvedValue(0);
-
-      const paidDto = {
-        customer_name: 'Budi Santoso',
-        type_order: 'dine-in',
-        table_number: '04',
+    it('bayar di awal (tunai): lunas, langsung diproses, kembalian dihitung server, stok dipotong', async () => {
+      const result: any = await service.create(user, {
+        customer_name: 'Sari',
+        type_order: 'takeaway',
         method_payment: 'cash',
         amount_paid: 50000,
-        change_amount: 14000,
-        items: [{ product_id: 1, qty: 2, discount_percent: 10 }],
-      };
-
-      let createdData: any = null;
-      mockPrisma.$transaction.mockImplementation(async (callback) => {
-        const mockTx = {
-          customer_order: {
-            create: jest.fn().mockImplementation((args) => {
-              createdData = args.data;
-              return Promise.resolve({ id: 2, ...args.data });
-            }),
-          },
-        };
-        return callback(mockTx);
+        items: [{ product_id: 2, qty: 3 }],
       });
 
-      await service.create(1, paidDto);
-
-      expect(createdData).toBeDefined();
-      expect(createdData.status).toBe('paid');
-      expect(createdData.method_payment).toBe('cash');
-      expect(createdData.table_number).toBe('04');
-      // 2 * 20000 = 40000. Diskon 10% = 4000. Total = 36000.
-      expect(createdData.payment_amount).toBe(36000);
-      expect(createdData.amount_paid).toBe(50000);
-      expect(createdData.change_amount).toBe(14000);
-      expect(createdData.transaction_order.create[0].discount_percent).toBe(10);
-      expect(createdData.transaction_order.create[0].total_price).toBe(36000);
+      // takeaway: tanpa service; 30.000 + PPN 3.300 = 33.300
+      expect(result.status).toBe('processing');
+      expect(result.payment_status).toBe('paid');
+      expect(result.paid_at).toBeInstanceOf(Date);
+      expect(result.payment_amount).toBe(33300);
+      expect(result.change_amount).toBe(16700);
+      expect(tx.master_product.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 2 },
+          data: expect.objectContaining({ stock: { increment: -3 } }),
+        }),
+      );
+      expect(tx.stock_movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          type: 'sale',
+          qty_change: -3,
+          customer_order_id: 99,
+        }),
+      });
     });
 
-    it('should throw NotFoundException if a product is not found in database', async () => {
-      mockPrisma.master_product.findMany.mockResolvedValue([
-        { id: 1, name: 'Kopi Susu', master_price: [{ price: 15000 }] },
-      ]);
-
-      await expect(service.create(1, createDto)).rejects.toThrow(
-        NotFoundException,
-      );
+    it('diproses tanpa bayar (bayar di akhir): processing + unpaid, stok dipotong', async () => {
+      const result: any = await service.create(user, {
+        customer_name: 'Meja 4',
+        type_order: 'dine-in',
+        status: 'processing',
+        items: [{ product_id: 2, qty: 1 }],
+      });
+      expect(result.status).toBe('processing');
+      expect(result.payment_status).toBe('unpaid');
+      expect(result.paid_at).toBeNull();
+      expect(tx.stock_movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ type: 'sale', qty_change: -1 }),
+      });
     });
 
-    it('should throw BadRequestException if a product has no active price', async () => {
-      mockPrisma.master_product.findMany.mockResolvedValue([
-        { id: 1, name: 'Kopi Susu', master_price: [] },
-        { id: 2, name: 'Roti Bakar', master_price: [{ price: 10000 }] },
-      ]);
+    it('menolak bayar tunai kurang dari total', async () => {
+      await expect(
+        service.create(user, {
+          customer_name: 'Sari',
+          type_order: 'takeaway',
+          method_payment: 'cash',
+          amount_paid: 1000,
+          items: [{ product_id: 2, qty: 1 }],
+        }),
+      ).rejects.toThrow('Nominal kurang dari total tagihan');
+    });
 
-      await expect(service.create(1, createDto)).rejects.toThrow(
-        BadRequestException,
-      );
+    it('menolak produk yang tidak ada', async () => {
+      await expect(
+        service.create(user, {
+          customer_name: 'X',
+          type_order: 'takeaway',
+          items: [{ product_id: 404, qty: 1 }],
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('menolak varian nonaktif', async () => {
+      await expect(
+        service.create(user, {
+          customer_name: 'X',
+          type_order: 'takeaway',
+          items: [{ product_id: 1, variant_id: 6, qty: 1 }],
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('menolak produk tanpa harga', async () => {
+      mockPrisma.master_product.findMany.mockResolvedValue([
+        { id: 3, name: 'Tanpa Harga', master_price: [], variants: [] },
+      ]);
+      await expect(
+        service.create(user, {
+          customer_name: 'X',
+          type_order: 'takeaway',
+          items: [{ product_id: 3, qty: 1 }],
+        }),
+      ).rejects.toThrow('belum memiliki harga aktif');
     });
   });
 
   describe('findAll', () => {
-    it('should return all orders without filter', async () => {
-      const orders = [{ id: 1, customer_name: 'Budi', status: 'pending' }];
-      mockPrisma.customer_order.findMany.mockResolvedValue(orders);
-
-      const result = await service.findAll();
-
-      expect(mockPrisma.customer_order.findMany).toHaveBeenCalledWith({
-        where: {},
-        orderBy: { created_at: 'desc' },
-        include: {
-          transaction_order: {
-            include: {
-              master_product: true,
-            },
-          },
-        },
-      });
-      expect(result).toEqual(orders);
-    });
-
-    it('should apply status and date filter', async () => {
+    it('menerapkan filter tenant, status, rentang tanggal & pencarian', async () => {
       mockPrisma.customer_order.findMany.mockResolvedValue([]);
-
-      await service.findAll({ status: 'completed', date: '2026-09-09' });
-
-      expect(mockPrisma.customer_order.findMany).toHaveBeenCalledWith({
-        where: {
-          status: 'completed',
-          created_at: {
-            gte: expect.any(Date),
-            lte: expect.any(Date),
-          },
-        },
-        orderBy: { created_at: 'desc' },
-        include: {
-          transaction_order: {
-            include: {
-              master_product: true,
-            },
-          },
-        },
+      await service.findAll(1, {
+        status: 'paid',
+        from: '2026-11-01',
+        to: '2026-11-07',
+        search: 'INV',
+        method_payment: 'qris',
       });
+      const args = mockPrisma.customer_order.findMany.mock.calls[0][0];
+      expect(args.where.tenant_id).toBe(1);
+      expect(args.where.status).toBe('paid');
+      expect(args.where.method_payment).toBe('qris');
+      expect(args.where.created_at.gte).toBeInstanceOf(Date);
+      expect(args.where.created_at.lte).toBeInstanceOf(Date);
+      expect(args.where.OR).toHaveLength(3);
+      expect(args.take).toBe(500);
     });
   });
 
   describe('findOne', () => {
-    it('should return order if found', async () => {
-      const order = { id: 1, customer_name: 'Budi' };
-      mockPrisma.customer_order.findUnique.mockResolvedValue(order);
-
-      const result = await service.findOne(1);
-
-      expect(mockPrisma.customer_order.findUnique).toHaveBeenCalledWith({
-        where: { id: 1 },
-        include: {
-          transaction_order: {
-            include: {
-              master_product: {
-                include: {
-                  master_price: {
-                    orderBy: { created_at: 'desc' },
-                    take: 1,
-                  },
-                },
-              },
-            },
-          },
-          master_user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-            },
-          },
-        },
-      });
-      expect(result).toEqual(order);
-    });
-
-    it('should throw NotFoundException if order not found', async () => {
-      mockPrisma.customer_order.findUnique.mockResolvedValue(null);
-
-      await expect(service.findOne(999)).rejects.toThrow(NotFoundException);
+    it('melempar NotFound bila order tidak ada di tenant', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(null);
+      await expect(service.findOne(1, 5)).rejects.toThrow(NotFoundException);
     });
   });
 
-  describe('updateStatus', () => {
-    it('should update status if order exists', async () => {
-      mockPrisma.customer_order.findUnique.mockResolvedValue({ id: 1 });
-      const updated = { id: 1, status: 'paid' };
-      mockPrisma.customer_order.update.mockResolvedValue(updated);
+  describe('status & pembayaran', () => {
+    const pendingOrder = {
+      id: 99,
+      tenant_id: 1,
+      status: 'pending',
+      payment_status: 'unpaid',
+      type_order: 'takeaway',
+      payment_amount: 33300,
+      transaction_order: [
+        { product_id: 2, qty: 3, unit_price: 10000, discount_percent: 0 },
+      ],
+    };
+    const openBill = { ...pendingOrder, status: 'processing' };
+    const paidProcessing = { ...openBill, payment_status: 'paid' };
 
-      const result = await service.updateStatus(1, { status: 'paid' });
-
-      expect(mockPrisma.customer_order.update).toHaveBeenCalledWith({
-        where: { id: 1 },
-        data: { status: 'paid' },
+    it('pending → processing (diproses sebelum bayar) memotong stok', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(pendingOrder);
+      await service.updateStatus(user, 99, { status: 'processing' });
+      expect(tx.stock_movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ type: 'sale', qty_change: -3 }),
       });
-      expect(result).toEqual(updated);
-    });
-  });
-
-  describe('updatePayment', () => {
-    it('should update payment method and extra fields if status is paid', async () => {
-      mockPrisma.customer_order.findUnique.mockResolvedValue({
-        id: 1,
-        status: 'paid',
-      });
-      const updated = {
-        id: 1,
-        method_payment: 'qris',
-        amount_paid: 50000,
-        change_amount: 0,
-        bank_name: undefined,
-      };
-      mockPrisma.customer_order.update.mockResolvedValue(updated);
-
-      const result = await service.updatePayment(1, {
-        method_payment: 'qris',
-        amount_paid: 50000,
-        change_amount: 0,
-      });
-
-      expect(mockPrisma.customer_order.update).toHaveBeenCalledWith({
-        where: { id: 1 },
-        data: {
-          method_payment: 'qris',
-          amount_paid: 50000,
-          change_amount: 0,
-          bank_name: undefined,
-        },
-      });
-      expect(result).toEqual(updated);
     });
 
-    it('should throw BadRequestException if status is not paid', async () => {
-      mockPrisma.customer_order.findUnique.mockResolvedValue({
-        id: 1,
-        status: 'pending',
-      });
-
+    it('menolak completed bila belum lunas', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(openBill);
       await expect(
-        service.updatePayment(1, { method_payment: 'qris' }),
+        service.updateStatus(user, 99, { status: 'completed' }),
+      ).rejects.toThrow('Pesanan belum dibayar');
+    });
+
+    it('processing + lunas → completed tidak mengubah stok', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(paidProcessing);
+      await service.updateStatus(user, 99, { status: 'completed' });
+      expect(tx.stock_movement.create).not.toHaveBeenCalled();
+    });
+
+    it('processing → cancelled mengembalikan stok', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(openBill);
+      await service.updateStatus(user, 99, { status: 'cancelled' });
+      expect(tx.stock_movement.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ type: 'cancel', qty_change: 3 }),
+      });
+    });
+
+    it('pending → cancelled tanpa pergerakan stok', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(pendingOrder);
+      await service.updateStatus(user, 99, { status: 'cancelled' });
+      expect(tx.stock_movement.create).not.toHaveBeenCalled();
+    });
+
+    it('pesanan diproses tidak bisa ditahan kembali', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(openBill);
+      await expect(
+        service.updateStatus(user, 99, { status: 'pending' }),
       ).rejects.toThrow(BadRequestException);
-      expect(mockPrisma.customer_order.update).not.toHaveBeenCalled();
+    });
+
+    it('pesanan cancelled tidak dapat diaktifkan lagi', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue({
+        ...pendingOrder,
+        status: 'cancelled',
+      });
+      await expect(
+        service.updateStatus(user, 99, { status: 'processing' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('bayar di awal pesanan ditahan: lunas + mulai diproses + stok dipotong', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(pendingOrder);
+      const result: any = await service.updatePayment(user, 99, {
+        method_payment: 'cash',
+        amount_paid: 40000,
+      });
+      expect(result.status).toBe('processing');
+      expect(result.payment_status).toBe('paid');
+      expect(result.paid_at).toBeInstanceOf(Date);
+      expect(result.change_amount).toBe(6700);
+      expect(tx.stock_movement.create).toHaveBeenCalled();
+    });
+
+    it('bayar di akhir (open bill): lunas, status tetap processing, stok tidak dipotong lagi', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(openBill);
+      const result: any = await service.updatePayment(user, 99, {
+        method_payment: 'qris',
+      });
+      expect(result.status).toBe('processing');
+      expect(result.payment_status).toBe('paid');
+      expect(result.amount_paid).toBe(33300);
+      expect(result.change_amount).toBe(0);
+      expect(tx.stock_movement.create).not.toHaveBeenCalled();
+    });
+
+    it('ubah rincian pembayaran pesanan lunas tidak mengubah paid_at', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(paidProcessing);
+      const result: any = await service.updatePayment(user, 99, {
+        method_payment: 'transfer',
+      });
+      expect(result.paid_at).toBeUndefined();
+    });
+
+    it('updatePayment ditolak untuk pesanan cancelled', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue({
+        ...pendingOrder,
+        status: 'cancelled',
+      });
+      await expect(
+        service.updatePayment(user, 99, { method_payment: 'cash' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('updateDetails & replaceItems', () => {
+    const order = {
+      id: 99,
+      tenant_id: 1,
+      status: 'pending',
+      payment_status: 'unpaid',
+      type_order: 'takeaway',
+      payment_amount: 11100,
+      transaction_order: [
+        { product_id: 2, qty: 1, unit_price: 10000, discount_percent: 0 },
+      ],
+    };
+
+    it('ubah tipe ke dine-in menghitung ulang service', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(order);
+      mockPrisma.customer_order.update.mockImplementation(({ data }) =>
+        Promise.resolve(data),
+      );
+      const result: any = await service.updateDetails(user, 99, {
+        type_order: 'dine-in',
+        table_number: '4',
+        pax: 2,
+      });
+      expect(result.service_charge).toBe(500);
+      expect(result.table_number).toBe('4');
+    });
+
+    it('tipe order tidak bisa diubah setelah dibayar', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue({
+        ...order,
+        status: 'processing',
+        payment_status: 'paid',
+      });
+      await expect(
+        service.updateDetails(user, 99, { type_order: 'dine-in' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('replaceItems mengganti item dan total pesanan pending', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue(order);
+      const result: any = await service.replaceItems(user, 99, {
+        items: [{ product_id: 2, qty: 2 }],
+      });
+      expect(tx.transaction_order.deleteMany).toHaveBeenCalledWith({
+        where: { customer_order_id: 99 },
+      });
+      expect(result.subtotal).toBe(20000);
+    });
+
+    it('replaceItems pada open bill (diproses, belum bayar) menyesuaikan stok', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue({
+        ...order,
+        status: 'processing',
+      });
+      await service.replaceItems(user, 99, {
+        items: [{ product_id: 2, qty: 3 }],
+      });
+      const movements = tx.stock_movement.create.mock.calls.map(
+        (c) => c[0].data,
+      );
+      expect(movements).toEqual([
+        expect.objectContaining({ type: 'cancel', qty_change: 1 }),
+        expect.objectContaining({ type: 'sale', qty_change: -3 }),
+      ]);
+    });
+
+    it('replaceItems ditolak untuk pesanan yang sudah dibayar', async () => {
+      mockPrisma.customer_order.findFirst.mockResolvedValue({
+        ...order,
+        status: 'processing',
+        payment_status: 'paid',
+      });
+      await expect(
+        service.replaceItems(user, 99, { items: [{ product_id: 2, qty: 1 }] }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

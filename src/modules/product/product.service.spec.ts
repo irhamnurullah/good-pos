@@ -1,23 +1,32 @@
+/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-explicit-any */
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ProductService } from './product.service';
 import { PrismaService } from '@database/prisma/prisma.service';
-import { NotFoundException } from '@nestjs/common';
 
 describe('ProductService', () => {
   let service: ProductService;
-  let prisma: PrismaService;
+
+  const tx = {
+    master_product_variant: {
+      findMany: jest.fn(),
+      deleteMany: jest.fn(),
+      update: jest.fn(),
+      create: jest.fn(),
+    },
+    master_product: { update: jest.fn() },
+  };
 
   const mockPrisma = {
     master_product: {
       create: jest.fn(),
       findMany: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
+      findFirst: jest.fn(),
       delete: jest.fn(),
     },
-    master_price: {
-      create: jest.fn(),
-    },
+    master_category: { findFirst: jest.fn() },
+    master_price: { create: jest.fn() },
+    $transaction: jest.fn((cb: (t: typeof tx) => unknown) => cb(tx)),
   };
 
   beforeEach(async () => {
@@ -27,236 +36,126 @@ describe('ProductService', () => {
         { provide: PrismaService, useValue: mockPrisma },
       ],
     }).compile();
-
-    service = module.get<ProductService>(ProductService);
-    prisma = module.get<PrismaService>(PrismaService);
+    service = module.get(ProductService);
   });
 
-  afterEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
+  afterEach(() => jest.clearAllMocks());
 
   describe('create', () => {
-    it('should create a new product with initial price in master_price', async () => {
-      const dto = {
+    it('membuat produk dengan tenant, harga awal dan varian', async () => {
+      mockPrisma.master_category.findFirst.mockResolvedValue({ id: 3 });
+      mockPrisma.master_product.create.mockResolvedValue({ id: 1 });
+
+      await service.create(1, {
         name: 'Kopi Susu',
-        sku: 'KPS-001',
-        description: 'Kopi susu gula aren',
-        category: 'beverage',
-        stock: 50,
-        is_active: true,
-        image_url: 'http://example.com/kopi.jpg',
-        price: 18000,
-      };
-      const created = {
-        id: 1,
-        name: dto.name,
-        sku: dto.sku,
-        description: dto.description,
-        category: dto.category,
-        stock: dto.stock,
-        is_active: dto.is_active,
-        image_url: dto.image_url,
-        created_at: new Date(),
-        updated_at: new Date(),
-        master_price: [{ id: 1, product_id: 1, price: 18000 }],
-      };
-      mockPrisma.master_product.create.mockResolvedValue(created);
-
-      const result = await service.create(dto);
-
-      expect(mockPrisma.master_product.create).toHaveBeenCalledWith({
-        data: {
-          name: dto.name,
-          sku: dto.sku,
-          description: dto.description,
-          category: dto.category,
-          stock: dto.stock,
-          is_active: dto.is_active,
-          image_url: dto.image_url,
-          master_price: {
-            create: {
-              price: dto.price,
-            },
-          },
-        },
-        include: {
-          master_price: {
-            orderBy: { created_at: 'desc' },
-            take: 1,
-          },
-        },
+        category_id: 3,
+        price: 22000,
+        variants: [{ name: 'Regular' }, { name: 'Large', price_delta: 5000 }],
       });
-      expect(result).toEqual(created);
+
+      const { data } = mockPrisma.master_product.create.mock.calls[0][0];
+      expect(data.tenant_id).toBe(1);
+      expect(data.category_id).toBe(3);
+      expect(data.master_price).toEqual({ create: { price: 22000 } });
+      expect(data.variants.create).toEqual([
+        { name: 'Regular', price_delta: 0, is_active: true, sort_order: 0 },
+        { name: 'Large', price_delta: 5000, is_active: true, sort_order: 1 },
+      ]);
+    });
+
+    it('menolak kategori milik tenant lain', async () => {
+      mockPrisma.master_category.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(1, { name: 'X', category_id: 99, price: 1000 }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 
   describe('findAll', () => {
-    it('should find all products with latest price without query', async () => {
-      const products = [
-        {
-          id: 1,
-          name: 'Kopi Susu',
-          category: 'beverage',
-          master_price: [{ price: 18000 }],
-        },
-      ];
-      mockPrisma.master_product.findMany.mockResolvedValue(products);
-
-      const result = await service.findAll();
-
-      expect(mockPrisma.master_product.findMany).toHaveBeenCalledWith({
-        where: {},
-        include: {
-          master_price: {
-            orderBy: { created_at: 'desc' },
-            take: 1,
-          },
-        },
-      });
-      expect(result).toEqual(products);
-    });
-
-    it('should find products with search and category filters', async () => {
-      const query = { search: 'Kopi', category: 'beverage' };
+    it('filter tenant, pencarian nama/SKU, kategori dan aktif', async () => {
       mockPrisma.master_product.findMany.mockResolvedValue([]);
-
-      await service.findAll(query);
-
-      expect(mockPrisma.master_product.findMany).toHaveBeenCalledWith({
-        where: {
-          name: { contains: 'Kopi' },
-          category: { equals: 'beverage' },
-        },
-        include: {
-          master_price: {
-            orderBy: { created_at: 'desc' },
-            take: 1,
-          },
-        },
+      await service.findAll(1, {
+        search: 'kopi',
+        category_id: 3,
+        active_only: true,
+      });
+      const { where } = mockPrisma.master_product.findMany.mock.calls[0][0];
+      expect(where).toEqual({
+        tenant_id: 1,
+        OR: [{ name: { contains: 'kopi' } }, { sku: { contains: 'kopi' } }],
+        category_id: 3,
+        is_active: true,
       });
     });
   });
 
   describe('findOne', () => {
-    it('should return product with price history if found', async () => {
-      const product = {
-        id: 1,
-        name: 'Kopi Susu',
-        master_price: [
-          { id: 2, price: 20000 },
-          { id: 1, price: 18000 },
-        ],
-      };
-      mockPrisma.master_product.findUnique.mockResolvedValue(product);
-
-      const result = await service.findOne(1);
-
-      expect(mockPrisma.master_product.findUnique).toHaveBeenCalledWith({
-        where: { id: 1 },
-        include: {
-          master_price: {
-            orderBy: { created_at: 'desc' },
-          },
-        },
-      });
-      expect(result).toEqual(product);
-    });
-
-    it('should throw NotFoundException if product not found', async () => {
-      mockPrisma.master_product.findUnique.mockResolvedValue(null);
-
-      await expect(service.findOne(999)).rejects.toThrow(NotFoundException);
+    it('NotFound bila produk bukan milik tenant', async () => {
+      mockPrisma.master_product.findFirst.mockResolvedValue(null);
+      await expect(service.findOne(1, 9)).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('update', () => {
-    it('should update product if product exists', async () => {
-      const existing = { id: 1, name: 'Kopi Susu', master_price: [] };
-      const dto = { name: 'Kopi Susu Mantap' };
-      const updated = { id: 1, name: 'Kopi Susu Mantap' };
+    it('sinkron varian: ubah yang ada, tambah baru, hapus yang tidak dikirim', async () => {
+      mockPrisma.master_product.findFirst.mockResolvedValue({ id: 1 });
+      tx.master_product_variant.findMany.mockResolvedValue([
+        { id: 5 },
+        { id: 6 },
+      ]);
+      tx.master_product.update.mockResolvedValue({ id: 1 });
 
-      mockPrisma.master_product.findUnique.mockResolvedValue(existing);
-      mockPrisma.master_product.update.mockResolvedValue(updated);
-
-      const result = await service.update(1, dto);
-
-      expect(mockPrisma.master_product.update).toHaveBeenCalledWith({
-        where: { id: 1 },
-        data: dto,
+      await service.update(1, 1, {
+        name: 'Kopi Baru',
+        variants: [
+          { id: 5, name: 'Regular' },
+          { name: 'Jumbo', price_delta: 8000 },
+        ],
       });
-      expect(result).toEqual(updated);
-    });
 
-    it('should throw NotFoundException on update if product not found', async () => {
-      mockPrisma.master_product.findUnique.mockResolvedValue(null);
-
-      await expect(service.update(999, { name: 'New' })).rejects.toThrow(
-        NotFoundException,
+      expect(tx.master_product_variant.deleteMany).toHaveBeenCalledWith({
+        where: { product_id: 1, id: { notIn: [5] } },
+      });
+      expect(tx.master_product_variant.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 5 } }),
       );
-      expect(mockPrisma.master_product.update).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('remove', () => {
-    it('should delete product if product exists', async () => {
-      const existing = { id: 1, name: 'Kopi Susu', master_price: [] };
-      mockPrisma.master_product.findUnique.mockResolvedValue(existing);
-      mockPrisma.master_product.delete.mockResolvedValue(existing);
-
-      const result = await service.remove(1);
-
-      expect(mockPrisma.master_product.delete).toHaveBeenCalledWith({
-        where: { id: 1 },
-      });
-      expect(result).toEqual(existing);
-    });
-
-    it('should throw NotFoundException on remove if product not found', async () => {
-      mockPrisma.master_product.findUnique.mockResolvedValue(null);
-
-      await expect(service.remove(999)).rejects.toThrow(NotFoundException);
-      expect(mockPrisma.master_product.delete).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('setPrice', () => {
-    it('should create new master_price entry for existing product', async () => {
-      const existing = { id: 1, name: 'Kopi Susu', master_price: [] };
-      const dto = { price: 22000 };
-      const createdPrice = {
-        id: 3,
-        product_id: 1,
-        price: 22000,
-        created_at: new Date(),
-        updated_at: new Date(),
-      };
-
-      mockPrisma.master_product.findUnique.mockResolvedValue(existing);
-      mockPrisma.master_price.create.mockResolvedValue(createdPrice);
-
-      const result = await service.setPrice(1, dto);
-
-      expect(mockPrisma.master_price.create).toHaveBeenCalledWith({
+      expect(tx.master_product_variant.create).toHaveBeenCalledWith({
         data: {
+          name: 'Jumbo',
+          price_delta: 8000,
+          is_active: true,
+          sort_order: 1,
           product_id: 1,
-          price: 22000,
         },
       });
-      expect(result).toEqual(createdPrice);
+      expect(tx.master_product.update.mock.calls[0][0].data.name).toBe(
+        'Kopi Baru',
+      );
     });
 
-    it('should throw NotFoundException on setPrice if product not found', async () => {
-      mockPrisma.master_product.findUnique.mockResolvedValue(null);
+    it('menolak id varian milik produk lain', async () => {
+      mockPrisma.master_product.findFirst.mockResolvedValue({ id: 1 });
+      tx.master_product_variant.findMany.mockResolvedValue([{ id: 5 }]);
+      await expect(
+        service.update(1, 1, { variants: [{ id: 77, name: 'X' }] }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
 
-      await expect(service.setPrice(999, { price: 20000 })).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockPrisma.master_price.create).not.toHaveBeenCalled();
+  describe('remove & setPrice', () => {
+    it('remove menghapus produk tenant', async () => {
+      mockPrisma.master_product.findFirst.mockResolvedValue({ id: 1 });
+      mockPrisma.master_product.delete.mockResolvedValue({ id: 1 });
+      await expect(service.remove(1, 1)).resolves.toEqual({ id: 1 });
+    });
+
+    it('setPrice menambah riwayat harga', async () => {
+      mockPrisma.master_product.findFirst.mockResolvedValue({ id: 1 });
+      mockPrisma.master_price.create.mockResolvedValue({ id: 8, price: 30000 });
+      await service.setPrice(1, 1, { price: 30000 });
+      expect(mockPrisma.master_price.create).toHaveBeenCalledWith({
+        data: { product_id: 1, price: 30000 },
+      });
     });
   });
 });

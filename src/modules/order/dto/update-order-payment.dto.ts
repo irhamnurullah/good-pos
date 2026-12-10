@@ -8,11 +8,14 @@ import {
   Min,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { PAYMENT_METHODS } from '../order.constants';
+import { trimString } from '@common/utils/transform.util';
 
 export class UpdateOrderPaymentDto {
   @IsNotEmpty({ message: 'method_payment tidak boleh kosong' })
-  @IsIn(['cash', 'qris', 'transfer'], {
-    message: 'method_payment harus berupa cash, qris, atau transfer',
+  @IsIn(PAYMENT_METHODS, {
+    message:
+      'method_payment harus berupa cash, qris, transfer, debit, atau credit',
   })
   method_payment: string;
 
@@ -31,6 +34,6 @@ export class UpdateOrderPaymentDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @Transform(trimString)
   bank_name?: string;
 }
